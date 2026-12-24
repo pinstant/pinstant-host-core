@@ -136,6 +136,12 @@ void loader_request_suspend(void);         // freeze at the next pause point
 void loader_request_suspend_ram(void);     // ... in RAM only, no snapshot to the card (hold Home)
 void loader_home_hold(void);               // Home / Guide held (homekey.c): go to the dashboard
 void loader_request_kill(void);            // force-kill at the next kernel entry
+// Remote quit of the running game / app (want = id, "" = any). 0 = asked, else LOADER_RQ_*. *id = the game,
+// *program = what runs it (its engine, or itself); 0 when nothing runs. Foreground core only.
+#define LOADER_RQ_NONE    (-1)             // no game or app is running
+#define LOADER_RQ_OTHER   (-2)             // another one is running
+#define LOADER_RQ_COVERED (-3)             // a mini app or modal app is open over it
+int  loader_remote_quit(const char *want, int force, const char **id, const char **program);
 // The running program p itself asks to end / to be suspended (pin_abi
 // sys_request_quit / sys_request_suspend, rc9 proposal): 0 = accepted
 // (QUIT_REQUEST / SUSPENDING follow), else PIN_E_*. flags & 1

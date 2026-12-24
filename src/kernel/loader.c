@@ -1291,6 +1291,29 @@ void loader_home_hold(void)
 }
 void loader_request_kill(void) { if (cur) cur->kill_req = 1; }
 
+// pinctl quit (remote.c): end the running game / app, in front (the mini-dash may be open over it) or live
+// under the dashboard. want = its id or its engine's, "" = whatever runs. Never the shell, and never a game
+// that is only suspended: ending that would delete its snapshot.
+int loader_remote_quit(const char *want, int force, const char **id, const char **program)
+{
+    struct prog *g = &progs[SLOT_GAME];
+    int under = liverun_is(g);
+    *id = *program = 0;
+    if (!under && g->state != PROG_RUNNING) return LOADER_RQ_NONE;
+    *program = g->id;
+    *id = g->egame_id[0] ? g->egame_id : g->id;
+    if (want[0] && strcmp(want, *id) && strcmp(want, *program)) return LOADER_RQ_OTHER;
+    if (!under && loader_front(0) != SLOT_GAME) return LOADER_RQ_COVERED;   // a mini app or a modal app is over it
+    st_log("loader: remote %s of %s", force ? "force-close" : "quit", *id);
+    if (!under && sysui_active()) sysui_overlay_close();
+    if (force) g->kill_req = 1;                      // at its next pause point
+    else if (!g->quit_deadline) {                    // as the mini-dash's Quit: it saves, then is closed
+        abi_event_push(g, PIN_EV_QUIT_REQUEST, 0, APPLIFE_QUIT_GRACE_MS);
+        g->quit_deadline = st_ms() + APPLIFE_QUIT_GRACE_MS;
+    }
+    return 0;
+}
+
 // ------------------------------------------- the program's own requests ---
 // sys_request_quit / sys_request_suspend (rc9 proposal, agent A): an app
 // asks for exactly what the mini-dash's Quit / Suspend do, so one save path

@@ -156,7 +156,7 @@ static int in_game;                  // remote_poll from inside a running progra
 static char pending_arg[96];
 static uint32_t action_at;
 
-enum { FG_KEY, FG_PAD, FG_MOUSE, FG_POINTER, FG_RELEASE, FG_LAUNCH, FG_DEBUG_NAV,
+enum { FG_KEY, FG_PAD, FG_MOUSE, FG_POINTER, FG_RELEASE, FG_LAUNCH, FG_QUIT, FG_DEBUG_NAV,
        FG_OS_PREPARE, FG_OS_CONFIRM, FG_INSTALL, FG_VIEW, FG_PAIR_NOTICE, FG_SHOT, FG_ACCOUNT_START, FG_ACCOUNT_FINISH };
 #define REMOTE_FG_MAX (RC_MAX + SMP_RING_SLOTS)
 #define REMOTE_FG_TIMEOUT_MS 2000u
@@ -1703,6 +1703,33 @@ static void h_launch(struct rconn *c)
     snprintf(c->after_arg, sizeof c->after_arg, "%s", id);
 }
 
+// POST /v1/app/quit {"id"?, "force"?}: end the running game / app (loader_remote_quit). Foreground only.
+static void h_quit(struct rconn *c)
+{
+    static json_tok_t t[16];
+    char id[96] = "", b[320];
+    int force = 0;
+    if (c->jlen) {
+        int n = json_parse(c->jbody, c->jlen, t, 16);
+        if (n <= 0 || t[0].type != JSON_OBJ) { reply_err(c, 400, "expected a JSON object with optional id and force"); return; }
+        int k = json_obj_get(c->jbody, t, n, 0, "id");
+        if (k >= 0) {                                // a bad or cut-off id must not mean "whatever runs"
+            int len = t[k].type == JSON_STR ? json_str(c->jbody, &t[k], id, sizeof id) : -1;
+            if (len <= 0 || (size_t)len >= sizeof id || strlen(id) != (size_t)len) { reply_err(c, 400, "bad id"); return; }
+        }
+        k = json_obj_get(c->jbody, t, n, 0, "force");
+        if (k >= 0 && t[k].type != JSON_BOOL) { reply_err(c, 400, "force must be true or false"); return; }
+        force = k >= 0 && c->jbody[t[k].start] == 't';
+    }
+    const char *game, *program;
+    int r = loader_remote_quit(id, force, &game, &program);
+    if (r == LOADER_RQ_NONE) { reply_err(c, 409, "no game or app is running"); return; }
+    if (r == LOADER_RQ_OTHER) { reply_err(c, 409, "that app is not the one running"); return; }
+    if (r) { reply_err(c, 409, "a mini app is open over it: close that first"); return; }
+    snprintf(b, sizeof b, "{\"ok\":true,\"id\":\"%s\",\"program\":\"%s\",\"force\":%s}\n", game, program, force ? "true" : "false");
+    reply(c, 200, "application/json", b);
+}
+
 // Foreground-only one-shot mailbox. A request expires rather than launching
 // something unexpectedly after a shell has been replaced or left paused.
 static struct pin_debug_nav_cmd debug_cmd;
@@ -2436,6 +2463,7 @@ static void dispatch(struct rconn *c)
                    is(c,"POST","/v1/pointer") ? FG_POINTER :
                    is(c,"POST","/v1/input/release") ? FG_RELEASE :
                    is(c,"POST","/v1/app/launch") ? FG_LAUNCH :
+                   is(c,"POST","/v1/app/quit") ? FG_QUIT :
                    is(c,"POST","/v1/debug/navigate") ? FG_DEBUG_NAV : -1;
         if (kind >= 0) {
             if (fg_submit(c,kind)<0) reply_err(c,503,"foreground busy");
@@ -2472,6 +2500,7 @@ static void dispatch(struct rconn *c)
     else if (is(c, "DELETE", "/v1/fs/file")) h_rm(c);
     else if (is(c, "POST", "/v1/fs/mkdir")) h_mkdir(c);
     else if (is(c, "POST", "/v1/app/launch")) h_launch(c);
+    else if (is(c, "POST", "/v1/app/quit")) h_quit(c);
     else if (is(c, "POST", "/v1/debug/navigate")) h_debug_navigate(c);
     else if (is(c, "GET", "/view")) h_view_page(c);              // agent H
     else if (is(c, "GET", "/v1/view") || is(c,"GET","/v1/view/audio")) h_view_ws(c);
@@ -2547,6 +2576,7 @@ static void fg_execute(struct fgwork *w,void *arg)
     case FG_POINTER: h_pointer(c); break;
     case FG_RELEASE: h_release(c); break;
     case FG_LAUNCH: h_launch(c); break;
+    case FG_QUIT: h_quit(c); break;
     case FG_DEBUG_NAV: h_debug_navigate(c); break;
     case FG_OS_CONFIRM: h_os_confirm(c); break;
     case FG_SHOT: h_shot(c); break;
