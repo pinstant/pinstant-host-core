@@ -25,6 +25,7 @@ static const uint8_t cart_roots[][272] = {
 
 static struct cart_trust trust;
 static int trust_ok, trust_dev;
+static uint32_t trust_ring;                          // keyring file version trust was loaded from (0 = none)
 
 static int devmode(void)
 {
@@ -87,7 +88,12 @@ void cartfs_trust_reset(void) { trust_ok = 0; }
 const struct cart_trust *cartfs_trust(void)
 {
     int dm = devmode();
-    if (trust_ok && dm == trust_dev) return &trust;
+    // the shell installs a new keyring as a plain file (libpinsys): look for it on every call, so it
+    // counts at once and not only after a restart
+    char p[200];
+    uint32_t v = 0;
+    int have = cartfs_newest(CART_KEYRING_ID, p, sizeof p, &v) == 0;
+    if (trust_ok && dm == trust_dev && v == trust_ring) return &trust;
     memset(&trust, 0, sizeof trust);
     static const uint8_t zero16[16];
     for (size_t i = 0; i < sizeof cart_roots / sizeof cart_roots[0]; i++)
@@ -95,9 +101,7 @@ const struct cart_trust *cartfs_trust(void)
     trust.nroots = trust.nkeys;
     if (!trust.nroots) st_log("carts: no root key built in (PCART_ROOT_KEYS): carts can't be verified");
     trust.dev = dm;
-    char p[200];
-    uint32_t v;
-    if (cartfs_newest(CART_KEYRING_ID, p, sizeof p, &v) == 0) {
+    if (have) {
         FIL f;
         struct cart_src s;
         char err[96] = "";
@@ -112,6 +116,7 @@ const struct cart_trust *cartfs_trust(void)
     trust.now = 0;                                   // expiry checks need a trusted clock: off for now
     trust_ok = 1;
     trust_dev = dm;
+    trust_ring = v;
     return &trust;
 }
 
